@@ -2,18 +2,105 @@
 
 All notable changes to `roblox-brain` are documented here.
 
-## [Unreleased]
+## [3.0.1] - 2026-12-02
+
+### Fixed
+
+- `roblox-data` was wrong about `Player.User.Id`: it said `UserId` is account-wide and `User.Id` is scoped, so the
+  two must never share a key scheme. Per the creator-docs, both return the same effective user ID (global for users
+  who joined before the scoped-ID rollout, scoped for those after), so existing keys keep working; store
+  `User:ToString()` only when another domain reads the ID (thanks to Spagles, #40).
+- Validator and CI fixes: the creator-docs mirror download is retried with the drift check, mirror snapshots are
+  dated only after their hash matches, `description: null` and multi-line `when_to_use` are counted correctly,
+  cross-reference line numbers are right, and every `references/*.md` file is checked (thanks to Spagles, #40).
 
 ### Changed
 
-- Creator-docs sync, 2026-11-08 (docs state as of the 2026-11-07 upstream sync). Three API claims had drifted and are corrected: `Workspace.StreamingIntegrityMode` and `Workspace.PredictiveStreamingMode` are scriptable properties now (the `NotScriptable` tag is gone, write security `None`), and `SoundService.DefaultListenerLocation` is writable from regular scripts (write security `None`, previously `PluginSecurity`). The drift registry now pins the new facts, and the performance and audio skills were re-reviewed.
+- The required body section `## When to Load` is now `## Scope`. Hosts pick a skill from `description` and
+  `when_to_use` only and read the body after loading it, so the section now says what it does: the skill's scope,
+  where neighbouring topics live, and the evidence legend. Trigger phrases belong in `when_to_use`. The validator
+  rejects the old heading with a rename hint (thanks to christopher-buss, #41).
+
+## [3.0.0] - 2026-11-30
+
+v3 rewrites the library for strong models (tuned on Claude Opus 5.5). Each skill is one `SKILL.md` of at most
+12,000 characters, holding only what the model gets wrong without it: traps (symptom -> cause -> fix), exact
+limits, recent changes and a review checklist. 33 skills became 23, and about 1.2 MB of text became about 222 KB.
+
+Why: in the 2026-11 probe (86 real cases mined from game projects, Opus 5.5 with and without the skills), the old
+long references made answers broad and hedged, and facts left in an unread `references/full.md` were missed. On the
+first re-test the cut skills scored 95 against 76 for the old ones and 86 with no skills; later cuts were checked on
+held-out cases their cutter never saw. Final check on all 85 graded cases (item score / cases fully passed): no skills
+78 / 52%, v2 83 / 61%, v3 90 / 79%. On the 18 held-out cases, run three times each, v3 and v2 tie (81 vs 79,
+90% interval -5 to +9 points) while v3 answers cost about 27% less and take about half the turns.
+
+### Breaking: renamed, merged and removed skills
+
+Installs that name a skill (`--skill <name>`) need the new name. Adding v3 over v2 does not delete the old
+skills, so remove them first with the `npx skills remove ...` line under "Upgrading from v2" in the README
+(tested 2026-11-29: v3 over v2 left 38 skills installed, the remove line brought it back to 23).
+
+| Old skill | Now |
+|---|---|
+| `roblox-gui`, `roblox-gui-components` | `roblox-ui` |
+| `roblox-growth-design`, `roblox-liveops` | `roblox-growth` |
+| `roblox-luau-core`, `roblox-luau-patterns`, `roblox-luau-types` | `roblox-luau` |
+| `roblox-server-data` | `roblox-data` |
+| `roblox-lighting` | `roblox-building` |
+| `roblox-text-chat`, `roblox-localization` | `roblox-text` |
+| `roblox-testing` | `roblox-debugging` |
+| `roblox-game-design`, `roblox-player-psychology` | removed; Roblox policy and platform rules (paid random items, odds, verifiable social rewards) moved to `roblox-monetization` |
+| `roblox-collaboration-mode` | removed; see below |
 
 ### Added
 
-- Device Trust coverage in the security skill: `Player.DeviceTrustLevel`, the `IntegrityService.EvaluatePlayerDeviceTrust` join callback, the trust levels and per-platform support, and policy patterns (gate sensitive features, route, or reject), with registry entries pinning the new API surface.
-- Studio MCP notes: the official bridge can call Open Cloud APIs through `open_cloud_invoke` under per-game scopes granted in Studio, with no API key in the client.
-- Networking notes: platform-integrated chat becomes mandatory in May 2027; what changes when `TextChatService.PlatformIntegratedChat` is enabled and how to migrate early.
-- Monetization notes: Roblox's rewarded video optimization guide and per-genre playbooks.
+- The skills can be installed into Studio's built-in Assistant through the Studio MCP `create_skill` tool. The
+  README has the prompt to paste into your agent.
+- README: new hero and skills graphics, a three-step quick start, and collapsible detail sections.
+
+### Changed
+
+- Every skill is one file. `references/full.md` is gone; a `references/` folder is allowed only by exception and
+  must be linked from `SKILL.md`. The validator no longer accepts the old two-file shape (3K `SKILL.md` with
+  `## Quick Reference` plus a 50K reference).
+- `roblox-studio-mcp` targets Roblox's built-in Studio MCP server only, with setup in two steps, the full tool set
+  (generation, video capture, subagents, `rbx-*` skills) and Open Cloud through `open_cloud_invoke` with no API key.
+  Other skills point there for uploads, products, passes, settings and live data.
+- Descriptions and `when_to_use` lines trigger on the symptoms users report (fix, review, "overlaps on mobile",
+  "data not saving"), not only on building.
+- Teleports and reserved servers moved from `roblox-cloud` to `roblox-architecture`.
+- Line quiz: every line was asked of Opus 5.5 with no skills as a developer question, and lines it answered
+  fully in two of two samples were cut: `roblox-luau` 17 of 41, analytics 13 of 40, ui 11 of 45, data 10 of 49,
+  cloud 9, networking 9, security 9, physics 8, publish-checklist 8, camera 7, npc-ai 7, text 7, tooling 7,
+  input 6, audio 5, animation-vfx 5, architecture 4, debugging 3, performance 3, studio-mcp 3, monetization 1;
+  growth and building none. Write-time rules and release gates stayed even when known (paid random item odds,
+  `AnimationConstraint` rigs, the asset and rating gates).
+- Fast-changing facts carry a date, since installs stay on the version they got: the skills heavy on policy, tools
+  and limits (`roblox-monetization`, `roblox-growth`, `roblox-analytics`, `roblox-studio-mcp`, `roblox-cloud`,
+  `roblox-ui`, `roblox-publish-checklist`) state the month their values are from, and betas, rollouts and policy
+  changes are dated where they appear.
+- Studio-verified 2026-11-29: the default hotbar shows 10 slots on desktop but 3 on touch devices (`roblox-ui`);
+  a Model with no `PrimaryPart` freezes its `WorldPivot` once `PivotTo` sets it, so effects parented to the model
+  stop following welded parts (`roblox-animation-vfx`); `SerializationService` backs up instances to `.rbxm` from
+  MCP Luau (`roblox-studio-mcp`).
+
+### Added
+
+- Pass free trials, live December 2, 2026. Starting a trial fires `PromptGamePassPurchaseFinished` with success, and `UserOwnsGamePassAsync` returns `true` while the trial lasts. Permanent rewards must check `GetPassOwnershipAsync().Owned`, and pass benefits must come from a live ownership check rather than a cached or saved one.
+- The `roblox-studio-mcp` skill now verifies private UI on both clients of a two-client test (thanks to Deworix, #6).
+
+### Removed
+
+- `roblox-collaboration-mode`. It told agents to load it first for every task, which made Opus 5.5 stop and ask where it should have acted (it scored 0 on a test case and stalled 11 of 86 real cases). The rules that were Roblox-specific moved: shared-Studio etiquette is now in `roblox-studio-mcp`, and the yes-before-irreversible-actions gate (publishing, live DataStore writes, products, Robux) is in `roblox-publish-checklist`.
+
+### Fixed
+
+- `roblox-cloud` taught the deprecated reserved-server flow (`ShouldReserveServer`, `ReservedServerAccessCode`, `ReserveServerAsync`). It now uses a server-generated GUID in `TeleportOptions.ReservedServerId`, covers `VipServerId` and migration, and explains that `TeleportAsync` can now be tested in Studio Test and Team Test, with the differences from production listed.
+- `roblox-growth-design` gave old Kids and Select numbers. The evaluation threshold is now 100 highly engaged players (it was 500, then 250), and the expedited review fee is 50,000 R$ (it was 100,000). The 2-month Plus or Premium subscription alternative to the publishing fee is now mentioned.
+- `roblox-performance` claimed `PlayerCharacterDestroyBehavior` defaults to `Disabled` and that it never destroys the `Player` object. Both claims were unsourced. `Enabled` destroys both old characters and departed `Player` objects, and `Default` follows the engine default, which can change.
+- The docs replaced the `NotScriptable` tag on streaming settings and `SoundService.DefaultListenerLocation` with the `PluginOrOpenCloud` capability. The skills now say these can be set from Studio, plugins, or Open Cloud Luau execution, but not by game scripts. The drift checker has a new `property_has_capability` check for this.
+- The validator could crash a reader thread on Windows while decoding `luau-compile` output, and two tests read skill files with the system encoding. Both now use UTF-8.
+- Replaced the dead pesde manifest source URL; pesde's docs moved out of its repo.
 
 ## [2.3.1] - 2026-10-14
 

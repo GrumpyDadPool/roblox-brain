@@ -22,18 +22,24 @@ PART_YAML_BYTES = b"id: Part\nproperties:\n  - name: Part.Position\n"
 
 class ValidatorRegressionTests(unittest.TestCase):
     def test_reference_paths_from_full_reference_resolve_at_skill_root(self):
-        document = ROOT / "skills" / "tools" / "roblox-cloud" / "references" / "full.md"
-        target = validate_skills._resolve_local_reference(document, "references/full.md")
-        self.assertEqual(target, document)
+        with tempfile.TemporaryDirectory() as tmp:
+            document = Path(tmp) / "skills" / "roblox-example" / "references" / "full.md"
+            document.parent.mkdir(parents=True)
+            document.write_text("# Example reference\n")
+            target = validate_skills._resolve_local_reference(document, "references/full.md")
+            self.assertEqual(target, document)
 
     def test_reference_scanner_handles_luau_resources(self):
-        document = ROOT / "skills" / "design" / "roblox-analytics" / "references" / "full.md"
-        matches = list(
-            validate_skills._local_reference_matches(
-                document,
-                "See [`references/event-batcher.luau`](references/event-batcher.luau).",
+        with tempfile.TemporaryDirectory() as tmp:
+            document = Path(tmp) / "skills" / "roblox-example" / "references" / "full.md"
+            document.parent.mkdir(parents=True)
+            document.write_text("# Example reference\n")
+            matches = list(
+                validate_skills._local_reference_matches(
+                    document,
+                    "See [`references/event-batcher.luau`](references/event-batcher.luau).",
+                )
             )
-        )
         self.assertEqual(matches[0][0], "references/event-batcher.luau")
 
     def test_api_registry_rejects_missing_repository_paths(self):
@@ -142,6 +148,24 @@ class ValidatorRegressionTests(unittest.TestCase):
             },
         )
 
+    def test_api_registry_checks_property_capability(self):
+        self.assert_api_check_passes(
+            {
+                "type": "property_has_capability",
+                "class": "SoundService",
+                "property": "DefaultListenerLocation",
+                "capability": "PluginOrOpenCloud",
+            },
+            {
+                "properties": [
+                    {
+                        "name": "SoundService.DefaultListenerLocation",
+                        "capabilities": ["Audio", "PluginOrOpenCloud"],
+                    }
+                ]
+            },
+        )
+
     def test_api_registry_checks_method_description(self):
         self.assert_api_check_passes(
             {
@@ -183,6 +207,10 @@ class ValidatorRegressionTests(unittest.TestCase):
             (
                 {"type": "property_has_tag", "class": "C", "property": "P", "tag": "NotScriptable"},
                 {"properties": [{"name": "C.P", "tags": []}]},
+            ),
+            (
+                {"type": "property_has_capability", "class": "C", "property": "P", "capability": "PluginOrOpenCloud"},
+                {"properties": [{"name": "C.P", "capabilities": []}]},
             ),
             (
                 {"type": "method_description_contains", "class": "C", "method": "M", "contains": "RequiredFlag"},
@@ -269,13 +297,89 @@ class ValidatorRegressionTests(unittest.TestCase):
             (skill_dir / "SKILL.md").write_text(
                 "---\nname: roblox-example\ndescription: example\n"
                 "last_reviewed: 2026-07-26\nsources: [original]\nkind: router\n---\n"
-                "# Example\n\n## When to Load\nNow.\n\n## Quick Reference\nRule.\n\n"
+                "# Example\n\n## Scope\nNow.\n\n## Traps\nRule.\n\n"
                 "## Full Reference Notes\nAllowed heading.\n\n"
                 "```lua,linenos\nlocal x = 1\n```\n"
             )
             errors = validate_skills.validate_skill(str(skill_dir))
             self.assertTrue(any("found ```lua" in error for error in errors))
             self.assertFalse(any("'## Full Reference' found" in error for error in errors))
+
+    def test_scope_section_required_and_old_heading_gets_rename_hint(self):
+        # Hosts pick skills from description + when_to_use only (#41), so the
+        # body section is named for what it does: scope and related skills.
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "old"
+            self._write_one_file_skill(old, "## When to Load\nNow.\n\n## Traps\nRule.\n")
+            errors = validate_skills.validate_skill(str(old))
+            self.assertTrue(any("rename '## When to Load' to '## Scope'" in e for e in errors))
+
+            missing = Path(tmp) / "missing"
+            self._write_one_file_skill(missing, "## Traps\nRule.\n")
+            errors = validate_skills.validate_skill(str(missing))
+            self.assertTrue(any("missing '## Scope' section" in e for e in errors))
+
+            ok = Path(tmp) / "ok"
+            self._write_one_file_skill(ok, "## Scope\nNow.\n\n## Traps\nRule.\n")
+            errors = validate_skills.validate_skill(str(ok))
+            self.assertFalse(any("Scope" in e for e in errors))
+
+    def test_size_caps_apply_to_every_skill_and_reference_file(self):
+        # A skill once sat on an exemption list and passed at roughly twice the
+        # reference cap. No skill name may skip the caps.
+        self.assertFalse(hasattr(validate_skills, "CHAR_CAP_EXEMPT"))
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "roblox-growth"
+            (skill_dir / "references").mkdir(parents=True)
+            body = "## Scope\nNow.\n\n## Traps\n" + "x" * (validate_skills.MAX_SKILL_CHARS + 1) + "\n"
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: roblox-growth\ndescription: example\n"
+                "last_reviewed: 2026-07-26\nsources: [original]\n---\n# Example\n\n" + body,
+                encoding="utf-8",
+            )
+            (skill_dir / "references" / "full.md").write_text(
+                "# Full\n" + "y" * (validate_skills.MAX_REF_CHARS + 1), encoding="utf-8"
+            )
+            errors = validate_skills.validate_skill(str(skill_dir))
+            self.assertTrue(any("SKILL.md is" in error for error in errors))
+            self.assertTrue(any("references/full.md is" in error for error in errors))
+
+    def _write_one_file_skill(self, skill_dir: Path, body: str) -> None:
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: roblox-example\ndescription: example\n"
+            "last_reviewed: 2026-07-26\nsources: [original]\n---\n# Example\n\n" + body,
+            encoding="utf-8",
+        )
+
+    def test_skill_needs_no_reference_or_quick_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "roblox-example"
+            # Bigger than the old 3,000 two-file cap, inside the 12,000 cap.
+            body = "## Scope\nNow.\n\n## Traps\n" + "x" * 5000 + "\n"
+            self._write_one_file_skill(skill_dir, body)
+            errors = validate_skills.validate_skill(str(skill_dir))
+            self.assertEqual(errors, [])
+
+    def test_skill_obeys_its_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "roblox-example"
+            body = "## Scope\nNow.\n\n## Traps\n" + "x" * validate_skills.MAX_SKILL_CHARS + "\n"
+            self._write_one_file_skill(skill_dir, body)
+            errors = validate_skills.validate_skill(str(skill_dir))
+            self.assertTrue(any(f"(max {validate_skills.MAX_SKILL_CHARS})" in error for error in errors))
+
+    def test_reference_file_does_not_shrink_the_skill_cap(self):
+        # The old two-file shape capped SKILL.md at 3,000 chars whenever a
+        # references/full.md existed. A reference file is now only an exception
+        # and changes nothing about SKILL.md.
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "roblox-example"
+            body = "## Scope\nNow.\n\n## Traps\n" + "x" * 5000 + "\n"
+            self._write_one_file_skill(skill_dir, body)
+            (skill_dir / "references").mkdir()
+            (skill_dir / "references" / "full.md").write_text("# Full\n", encoding="utf-8")
+            self.assertEqual(validate_skills.validate_skill(str(skill_dir)), [])
 
     def test_skill_schema_rejects_name_date_and_sources_mutations(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -284,7 +388,7 @@ class ValidatorRegressionTests(unittest.TestCase):
             (skill_dir / "SKILL.md").write_text(
                 "---\nname: roblox-wrong\ndescription: example\n"
                 "last_reviewed: not-a-date\nsources: []\nkind: router\n---\n"
-                "# Example\n\n## When to Load\nNow.\n\n## Quick Reference\nRule.\n"
+                "# Example\n\n## Scope\nNow.\n\n## Traps\nRule.\n"
             )
             errors = validate_skills.validate_skill(str(skill_dir))
             self.assertTrue(any("frontmatter name must match" in error for error in errors))
@@ -294,8 +398,8 @@ class ValidatorRegressionTests(unittest.TestCase):
             (skill_dir / "SKILL.md").write_text(
                 "---\nname: roblox-example\ndescription: example\n"
                 "last_reviewed: 2026-07-26T12:00:00Z\nsources: [original]\n"
-                "kind: router\n---\n# Example\n\n## When to Load\nNow.\n\n"
-                "## Quick Reference\nRule.\n"
+                "kind: router\n---\n# Example\n\n## Scope\nNow.\n\n"
+                "## Traps\nRule.\n"
             )
             errors = validate_skills.validate_skill(str(skill_dir))
             self.assertTrue(any("last_reviewed" in error for error in errors))
@@ -303,8 +407,8 @@ class ValidatorRegressionTests(unittest.TestCase):
             (skill_dir / "SKILL.md").write_text(
                 "---\nname: roblox-example\ndescription: ''\n"
                 "last_reviewed: 2099-01-01\nsources: [original]\n"
-                "kind: router\n---\n# Example\n\n## When to Load\nNow.\n\n"
-                "## Quick Reference\nRule.\n"
+                "kind: router\n---\n# Example\n\n## Scope\nNow.\n\n"
+                "## Traps\nRule.\n"
             )
             errors = validate_skills.validate_skill(str(skill_dir))
             self.assertTrue(any("description must be non-empty" in error for error in errors))
@@ -453,31 +557,28 @@ class ValidatorRegressionTests(unittest.TestCase):
             finally:
                 validate_skills.SKILLS_DIR = original
 
-    def test_monetization_receipt_example_is_not_fragmented(self):
-        text = (ROOT / "skills/design/roblox-monetization/references/full.md").read_text()
-        section = re.search(
-            r"## 3\. Centralize Developer Product receipts(.*?)## 4\.", text, re.S
-        )
-        if section is None:
-            self.fail("Developer Product receipt section not found")
-        receipts = section.group(1)
-        self.assertEqual(receipts.count("MarketplaceService.ProcessReceipt"), 1)
-        self.assertIn("PurchaseGranted", receipts)
-        self.assertNotIn("```luau\n\n```luau", receipts)
+    def test_monetization_states_probe_facts(self):
+        # One-file skill: the off-sale (m-0009), free-trial and social-reward
+        # (m-0067) facts must stay in SKILL.md.
+        skill_dir = ROOT / "skills/design/roblox-monetization"
+        self.assertFalse((skill_dir / "references").exists())
+        text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        for token in ("IsForSale", "Buy button", "GetPassOwnershipAsync", ".Owned",
+                      "AvatarItemType", "IsInGroupAsync", "ArePaidRandomItemsRestricted"):
+            self.assertIn(token, text)
 
     def test_mcp_contract_names_asset_generation_and_completion(self):
-        full = (ROOT / "skills/tools/roblox-studio-mcp" / "references" / "full.md").read_text()
-        building = (ROOT / "skills/gameplay/roblox-building" / "SKILL.md").read_text()
+        # One-file skill: the built-in Studio MCP's tool map, Open Cloud and
+        # read-back rule all live in SKILL.md.
+        skill = (ROOT / "skills/tools/roblox-studio-mcp" / "SKILL.md").read_text(encoding="utf-8")
+        building = (ROOT / "skills/gameplay/roblox-building" / "SKILL.md").read_text(encoding="utf-8")
         for token in ("generate_procedural_model", "generate_mesh", "generate_material"):
-            self.assertIn(token, full)
+            self.assertIn(token, skill)
             self.assertIn(token, building)
-        self.assertIn("search_asset", full)
-        self.assertIn("insert_asset", full)
-        self.assertIn("generationId", full)
-        compact = (ROOT / "skills/tools/roblox-studio-mcp" / "SKILL.md").read_text()
-        self.assertIn("generate_*", compact)  # entry point abbreviates the generate tool family
-        self.assertIn("wait_job_finished", compact)
-        self.assertIn("read back", compact.lower())
+        for token in ("search_asset", "insert_asset", "wait_job_finished", "studio_id", "open_cloud_invoke"):
+            self.assertIn(token, skill)
+        self.assertIn("read the target back", skill.lower())
+        self.assertIn("files own the code", skill.lower())
 
     def test_mirror_check_reports_presence_not_freshness(self):
         # F16 regression: --check output must state it is presence-only and

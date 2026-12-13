@@ -2,7 +2,7 @@
 name: roblox-security
 description: "Use when auditing or hardening a Roblox game against exploits: duplication, economy, purchases, admin, leaks, bans, device trust."
 when_to_use: "Also for security reviews, cheaters or exploiters, duplicated items or currency, rollback exploits, free purchases, admin commands abused, players reaching locked places, leaked unreleased content, banning, false positives, and pre-release audits."
-last_reviewed: 2026-11-29
+last_reviewed: 2026-12-13
 sources:
   - https://devforum.roblox.com/t/protect-your-games-with-script-capabilities-sandboxing/4634642
   - https://raw.githubusercontent.com/Roblox/creator-docs/main/content/en-us/scripting/security/client-server-boundary.md
@@ -54,7 +54,7 @@ What attackers exploit beyond one remote: duplication, economy, purchases, admin
 
 - `Player.DeviceTrustLevel`: `Pending`, `Unknown`, `None`, `Standard`, `Full`. Starts `Pending`, changes once, may stay `Pending` all session (treat as not trusted); always `Pending` in Studio; only the player's own client sees it, so read it on the server.
 - Coverage: Android, Chromebook, Meta Quest supported; web browser `None`; iOS, macOS, Windows, Xbox, PlayStation `Unknown`. So most players are `Unknown`, which means "can't tell", not untrusted. Never compare levels numerically: use an explicit accepted set.
-- `IntegrityService.EvaluatePlayerDeviceTrust`: server only, one per place (last assignment wins), runs after `PlayerAdded` with the level resolved, can yield while the player already plays, not called in Studio. Missing callback, error, nil or invalid return, or no return in time all mean the player stays.
+- `IntegrityService.EvaluatePlayerDeviceTrust`: server only, one per place (last assignment wins), runs after `PlayerAdded` with the level resolved, can yield while the player already plays, not called in Studio. Return `{ Action = Enum.PlayerDeviceTrustDecision.Accept }`, or `Reject` with an optional user-facing `Message` to disconnect; keep rejection logic in the callback. Missing callback, error, nil or invalid return, or no return in time all mean the player stays.
 - Gate ranked or trading on `{ Standard, Full }`, or route by level to a ranked place; keep casual play open.
 - `Player:PromptAgeCheck()` and `Player.AgeChecked` (`Unchecked`/`Checked`, server-set): gate age-appropriate features on the server.
 

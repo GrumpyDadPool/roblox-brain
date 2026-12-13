@@ -1,8 +1,8 @@
 ---
 name: roblox-monetization
-description: "Use when adding, fixing or auditing Roblox purchases: passes, Developer Products, receipts, subscriptions, paid random items, policy."
-when_to_use: "Also when a purchase prompt fails, Robux is charged but nothing arrives, a pass perk needs a rejoin, free trial abuse, odds disclosure, PolicyService, regional prices, refunds, Robux transfers, Creator Rewards, or like/favourite/group rewards."
-last_reviewed: 2026-11-29
+description: "Use when adding, fixing or auditing Roblox purchases: passes, Developer Products, receipts, subscriptions, paid random items, ads."
+when_to_use: "Also when a purchase prompt fails, Robux is charged but nothing arrives, a pass perk needs a rejoin, trial abuse, odds, PolicyService, regional prices, refunds, transfers, Creator Rewards, like/favourite/group rewards, or rewarded video ads."
+last_reviewed: 2026-12-13
 sources:
   - https://create.roblox.com/docs/reference/engine/classes/MarketplaceService
   - https://create.roblox.com/docs/production/monetization/passes
@@ -23,6 +23,7 @@ sources:
   - https://create.roblox.com/docs/reference/engine/classes/GroupService
   - https://create.roblox.com/docs/reference/engine/classes/Player
   - https://devforum.roblox.com/t/introducing-pass-free-trials/4995943
+  - https://raw.githubusercontent.com/Roblox/creator-docs/main/content/en-us/production/promotion/rewarded-video-ads.md
   - original
 ---
 
@@ -30,16 +31,16 @@ sources:
 
 ## Scope
 
-Purchases, receipts, prices, paid random items, purchase policy, platform payouts, and rewards for social actions (like, favourite, group). Durable idempotent grants: `roblox-data` §3/§4. Creating products and passes from an agent: `open_cloud_invoke` (`roblox-studio-mcp` §2). Spoofed purchase remotes: `roblox-security`.
+Purchases, receipts, prices, paid random items, purchase policy, platform payouts, and rewards for social actions (like, favourite, group). Idempotent grants: `roblox-data` §3/§4. Agent-made products/passes: `open_cloud_invoke` (`roblox-studio-mcp` §2). Spoofed remotes: `roblox-security`.
 
-Checked against the creator-docs mirror of 2026-11-25 unless marked "field".
+Docs checked 2026-11-25, rewarded video 2026-12-13, unless "field".
 
 ## Traps (symptom -> cause -> fix)
 
 - Prompt never completes, many failed attempts, no sales -> pass **off sale** (no price / sale not enabled), or the ID isn't this game's pass. Check `GetProductInfoAsync(id, Enum.InfoType.GamePass)` `IsForSale` and `PriceInRobux` (or Creator Hub > Passes > sales settings), put it on sale, and **hide or disable the Buy button** while `IsForSale` is false (§1).
 - Works in Studio, fails live -> Studio's mocked purchases don't check that the pass belongs to the current game; live, prompting another game's pass fails even if you own both. The ID is the pass `TargetId`, not its asset ID or `ProductId` (§1).
 - Free-trial players keep rewards -> since **2026-12-02** starting a trial fires `PromptGamePassPurchaseFinished` with success **true**, and `UserOwnsGamePassAsync` is true during the trial. Permanent grants (currency, items, saved flags) only when `GetPassOwnershipAsync(player, passId).Owned` is true (§1).
-- Perk only after rejoin -> ownership checked once at `PlayerAdded`. Also apply on the server's `PromptGamePassPurchaseFinished`; the engine cache updates when it fires. An outside-the-game purchase mid-session can take several minutes to show (§1).
+- Perk only after rejoin -> ownership checked once at `PlayerAdded`. Also apply on the server's `PromptGamePassPurchaseFinished`; outside-the-game purchases can take minutes to show (§1).
 - Robux charged, nothing granted -> no `ProcessReceipt` (or bound handler) means receipts are **auto-acknowledged** and can't be recovered; returning `PurchaseGranted` before the grant is durable loses it on a crash. Grant from the receipt only, never from `PromptProductPurchaseFinished` (§2).
 - Duplicate grants -> the same receipt can run on **two servers at once** (player joins a second server before the first returns), and a `PurchaseGranted` can fail to record, so it is delivered again. Key the grant on `PurchaseId` in one atomic save (`roblox-data` §3) (§2).
 - Spin bought with Robux-bought gems/keys/tickets, or a sold luck potion/pity/rate-up -> **paid random item**: show every outcome with numerical odds before the spend (boosted odds live while a boost runs), and branch on `ArePaidRandomItemsRestricted` per player (§3).
@@ -84,11 +85,11 @@ if info.Active then applyLiveBenefit(player) end -- bought or trial; unsaved
 
 - `ProcessReceipt` has no time-based retry and no timeout: a `NotProcessedYet` receipt returns only on that player's next purchase or rejoin, in non-deterministic order, and only while they are on the server.
 - `BindReceiptHandler(Enum.ReceiptType.DeveloperProduct, handler, filter?)` returns `Enum.ReceiptDecision` (`Processed`/`NotProcessedYet`), not `ProductPurchaseDecision`. A matching bound handler wins; unmatched receipts fall through to `ProcessReceipt`.
-- Listed products also sell outside the game, so the buyer may join later. A product whose `ProcessReceipt` Roblox flags loses only outside-the-game sales until "Mark as fixed" (Creator Hub > Monetization > Shop).
+- Listed products sell outside the game too; the buyer may join later. A flagged `ProcessReceipt` loses only those sales until "Mark as fixed".
 
 ## 3. Paid random items and PolicyService
 
-- Paid random items: anything random bought with Robux directly or with currency bought with Robux (capsules, eggs, chests, random-duration potions, combination/synthesis, luck boosts, pity, rate-up). Free randomized rewards from play need no disclosure.
+- Paid random items: anything random bought with Robux directly or with currency bought with Robux (capsules, eggs, chests, random-duration potions, combination/synthesis, luck boosts, pity, rate-up). Free random rewards need no disclosure.
 - Disclosure, before purchase: all outcomes and actual percentage odds summing to 100%. Too many to show: an "Info"/"Details" button; a bare (i) icon is **not** enough. If an outcome can be won only once, update the remaining odds for that player.
 - `PolicyService:GetPolicyInfoForPlayerAsync(player)` (pcall). `ArePaidRandomItemsRestricted` true: apply one treatment on every purchase path: free earnable path, disclosed fixed sequence, direct purchase priced at expected value, hide the feature, block with a message, or move the player away. Odds alone don't satisfy it. If the lookup fails, refuse the paid path.
 - `IsPaidItemTradingAllowed` false: no trading of paid items or paid random outcomes. `IsEligibleToPurchaseSubscription` / `IsEligibleToPurchaseCommerceProduct` gate those products.
@@ -96,18 +97,22 @@ if info.Active then applyLiveBenefit(player) end -- bought or trial; unsaved
 ## 4. Presentation rules (Roblox guidelines)
 
 - Discounts must be genuine (not "on sale" forever at the same price) and fair (not so short that they pressure).
-- Never claim low stock or limited time when untrue; never use a countdown that is inaccurate or restarts for the same item.
+- Never claim untrue low stock/limited time, or use an inaccurate/restarting countdown.
 - Avoid pushy copy for minors ("GET IT NOW", "LAST CHANCE") -> "View Item", "See Price", "Open Shop".
 
 ## 5. Social rewards
 
-- Like and favourite of an experience: no API reports either. Group: verify on the server with `Player:IsInGroupAsync(groupId)` (supersedes `IsInGroup`); `GroupService:PromptJoinAsync` returns `Enum.GroupMembershipStatus` on the client, which the server must not trust. Pay once ever, keyed in the save (`roblox-data` §4).
+- No API reports experience likes/favourites. Group: verify on the server with `Player:IsInGroupAsync(groupId)` (supersedes `IsInGroup`); `GroupService:PromptJoinAsync` returns `Enum.GroupMembershipStatus` on the client, which the server must not trust. Pay once ever, keyed in the save (`roblox-data` §4).
 - Field: re-check a server negative with `GroupService:GetGroupsAsync(userId)` or after about a minute; gate social rewards on account age and rate-limit the claim remote.
 
 ## 6. Subscriptions, transfers, prices, platform payouts
 
 - Subscriptions: `GetUserSubscriptionStatusAsync(player, id)` on the server; `IsSubscribed` is false while the first payment is **processing or failed** (not a cancellation); `IsRenewing` false is not loss of the paid term. Re-query on `Players.UserSubscriptionStatusChanged`.
 - Robux transfers: server-only `PromptRobuxTransferAsync(sender, receiverUserId, amount)`; bind separate handlers for `RobuxTransferSender` and `RobuxTransferReceiver`, dedupe on `PurchaseId`, grant only after the receipt. Receipts arrive on whichever server the user is in, or on next join.
-- Managed Pricing: prices change per region inside and outside the game; show prices from `GetProductInfoAsync` (`PriceInRobux`), test with the dynamic price check tool. Trades/gifts: `GetUsersPriceLevelsAsync` at join, never cached across sessions. Price tests: Roblox Experiments (`roblox-growth` §5).
+- Managed Pricing varies by region; show `GetProductInfoAsync` `PriceInRobux`, test with the dynamic price tool. Trades/gifts: `GetUsersPriceLevelsAsync` at join, never cached across sessions. Price tests: Roblox Experiments (`roblox-growth` §5).
 - Creator Rewards' Audience Expansion attributes new/returning users via your **Share Link**, direct link, or name search.
 - U.S. 18+ DevEx rate needs R15 (or custom nonhuman) characters 100% of active playtime: set Avatar Settings to **R15 Only**.
+
+## 7. Rewarded video
+
+<!-- temporal: 2026-12 --> Opt-in, never a progress gate; disclose the exact reward first. It must be a same-universe developer product, never Robux or randomized. Client: `AdService:GetAdAvailabilityNowAsync(Enum.AdFormat.RewardedVideo)` as late as possible. Server: `CreateAdRewardFromDevProductId`, `ShowRewardedVideoAdAsync`, grant only in `ProcessReceipt` (§2). Needs 2,000+ unique visitors/month. Cadence: Roblox's genre playbook.

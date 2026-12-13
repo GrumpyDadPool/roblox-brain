@@ -1590,3 +1590,26 @@ entries:
     class: CollectionService
     member: CreateCollection
   verified: 2026-11-29
+- id: security-device-trust-decision-reject
+  claim: Enum.PlayerDeviceTrustDecision includes Reject, returned from the
+    EvaluatePlayerDeviceTrust callback to disconnect a player
+  files:
+  - path: skills/core/roblox-security/SKILL.md
+  teaching_needles:
+  - PlayerDeviceTrustDecision
+  check:
+    type: enum_item_exists
+    enum: PlayerDeviceTrustDecision
+    item: Reject
+  verified: 2026-12-13
+- id: monetization-rewarded-video-show
+  claim: AdService:ShowRewardedVideoAdAsync shows a rewarded video ad on the server
+  files:
+  - path: skills/design/roblox-monetization/SKILL.md
+  teaching_needles:
+  - ShowRewardedVideoAdAsync
+  check:
+    type: member_exists
+    class: AdService
+    member: ShowRewardedVideoAdAsync
+  verified: 2026-12-13
